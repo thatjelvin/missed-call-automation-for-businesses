@@ -1,0 +1,821 @@
+{
+  "name": "HVAC Missed Call Handler",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "missed-call-webhook",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-trigger",
+      "name": "Webhook - Incoming Call",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [250, 300],
+      "webhookId": "auto-generated"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "condition1",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "missed",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "condition2",
+              "leftValue": "={{ $json.duration }}",
+              "rightValue": "0",
+              "operator": {
+                "type": "number",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "or"
+        },
+        "options": {}
+      },
+      "id": "filter-missed-calls",
+      "name": "Filter: Missed Calls Only",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [450, 300]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "assign1",
+              "name": "callerPhone",
+              "value": "={{ $json.caller_phone || $json.from || $json.phone_number || $json.caller }}",
+              "type": "string"
+            },
+            {
+              "id": "assign2",
+              "name": "callerName",
+              "value": "={{ $json.caller_name || $json.name || 'there' }}",
+              "type": "string"
+            },
+            {
+              "id": "assign3",
+              "name": "callTime",
+              "value": "={{ $json.call_time || $json.timestamp || $json.created_at || $now }}",
+              "type": "string"
+            },
+            {
+              "id": "assign4",
+              "name": "trackingNumber",
+              "value": "={{ $json.tracking_number || $json.to || $json.called_number }}",
+              "type": "string"
+            },
+            {
+              "id": "assign5",
+              "name": "callId",
+              "value": "={{ $json.call_id || $json.id || $runIndex }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "extract-clean-data",
+      "name": "Extract & Clean Call Data",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3,
+      "position": [650, 300]
+    },
+    {
+      "parameters": {
+        "fromNumber": "={{ $credentials.twilioPhoneNumber }}",
+        "toNumber": "={{ $json.callerPhone }}",
+        "message": "=Hi {{ $json.callerName }}! We're so sorry we missed your call at {{ $fromUnixTimestamp($json.callTime).toLocaleString('en-US', { hour: 'numeric', minute: 'numeric', hour12: true }) }}. Our team is currently with another customer. How can we help you today? Reply here or call us back anytime!",
+        "options": {}
+      },
+      "id": "send-initial-sms",
+      "name": "Twilio - Send Initial SMS",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [850, 300],
+      "credentials": {
+        "twilioApi": {
+          "id": "1",
+          "name": "Twilio Account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "{{ $credentials.googleSheetId }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Missed Calls",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Timestamp": "={{ $now }}",
+            "Caller Name": "={{ $('Extract & Clean Call Data').item.json.callerName }}",
+            "Phone Number": "={{ $('Extract & Clean Call Data').item.json.callerPhone }}",
+            "Call Time": "={{ $('Extract & Clean Call Data').item.json.callTime }}",
+            "Tracking Number": "={{ $('Extract & Clean Call Data').item.json.trackingNumber }}",
+            "Status": "Missed – Auto SMS Sent",
+            "Follow-up Required": "Yes",
+            "SMS Sent": "={{ $now }}",
+            "Call ID": "={{ $('Extract & Clean Call Data').item.json.callId }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "log-to-sheets",
+      "name": "Google Sheets - Log Missed Call",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [1050, 300],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "2",
+          "name": "Google Sheets Account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "fromEmail": "noreply@yourhvac.com",
+        "toEmail": "owner@yourhvac.com",
+        "subject": "=🚨 Missed Call Alert - {{ $('Extract & Clean Call Data').item.json.callerName }}",
+        "emailType": "html",
+        "message": "=<h2>Missed Call Notification</h2>\n<p>A missed call was just received and an automatic SMS was sent to the customer.</p>\n<hr>\n<p><strong>Caller:</strong> {{ $('Extract & Clean Call Data').item.json.callerName }}<br>\n<strong>Phone:</strong> {{ $('Extract & Clean Call Data').item.json.callerPhone }}<br>\n<strong>Call Time:</strong> {{ $('Extract & Clean Call Data').item.json.callTime }}<br>\n<strong>Tracking Number Called:</strong> {{ $('Extract & Clean Call Data').item.json.trackingNumber }}</p>\n<hr>\n<p><strong>Action Taken:</strong> Automatic SMS sent to customer at {{ $now.toLocaleString() }}</p>\n<p><em>The system will follow up automatically if no response is received.</em></p>",
+        "options": {}
+      },
+      "id": "notify-owner-initial",
+      "name": "Email - Notify Owner (Initial)",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2,
+      "position": [1250, 300]
+    },
+    {
+      "parameters": {
+        "amount": 2,
+        "unit": "hours"
+      },
+      "id": "wait-2-hours",
+      "name": "Wait 2 Hours",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [1450, 300],
+      "webhookId": "auto-generated"
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "getAll",
+        "filters": {
+          "from": "={{ $('Extract & Clean Call Data').item.json.callerPhone }}",
+          "dateSentAfter": "={{ $('Twilio - Send Initial SMS').item.json.date_sent }}"
+        },
+        "limit": 10
+      },
+      "id": "check-sms-replies",
+      "name": "Twilio - Check for Replies",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [1650, 300],
+      "credentials": {
+        "twilioApi": {
+          "id": "1",
+          "name": "Twilio Account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "reply-check",
+              "leftValue": "={{ $json.length }}",
+              "rightValue": "0",
+              "operator": {
+                "type": "number",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "check-no-reply",
+      "name": "IF: No Reply Received",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1850, 300]
+    },
+    {
+      "parameters": {
+        "fromNumber": "={{ $credentials.twilioPhoneNumber }}",
+        "toNumber": "={{ $('Extract & Clean Call Data').item.json.callerPhone }}",
+        "message": "=Hi {{ $('Extract & Clean Call Data').item.json.callerName }}, just checking in! We're here to help with any HVAC needs - repairs, maintenance, or installations. Book your appointment here: https://yourhvac.com/book or reply to this message. We look forward to serving you!",
+        "options": {}
+      },
+      "id": "send-followup-sms",
+      "name": "Twilio - Send Follow-up SMS",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [2050, 200],
+      "credentials": {
+        "twilioApi": {
+          "id": "1",
+          "name": "Twilio Account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $credentials.googleSheetId }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Missed Calls",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Status": "Follow-up SMS Sent (2hr)",
+            "Last Contact": "={{ $now }}",
+            "Follow-up Count": "2"
+          }
+        },
+        "options": {
+          "lookupColumn": "Call ID",
+          "lookupValue": "={{ $('Extract & Clean Call Data').item.json.callId }}"
+        }
+      },
+      "id": "update-sheets-followup",
+      "name": "Google Sheets - Update (2hr Follow-up)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [2250, 200],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "2",
+          "name": "Google Sheets Account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "amount": 22,
+        "unit": "hours"
+      },
+      "id": "wait-22-more-hours",
+      "name": "Wait 22 More Hours",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [2450, 200],
+      "webhookId": "auto-generated"
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "getAll",
+        "filters": {
+          "from": "={{ $('Extract & Clean Call Data').item.json.callerPhone }}",
+          "dateSentAfter": "={{ $('Twilio - Send Follow-up SMS').item.json.date_sent }}"
+        },
+        "limit": 10
+      },
+      "id": "check-final-replies",
+      "name": "Twilio - Check Final Replies",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [2650, 200],
+      "credentials": {
+        "twilioApi": {
+          "id": "1",
+          "name": "Twilio Account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "final-reply-check",
+              "leftValue": "={{ $json.length }}",
+              "rightValue": "0",
+              "operator": {
+                "type": "number",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "check-still-no-reply",
+      "name": "IF: Still No Reply (24hr)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [2850, 200]
+    },
+    {
+      "parameters": {
+        "fromNumber": "={{ $credentials.twilioPhoneNumber }}",
+        "toNumber": "={{ $('Extract & Clean Call Data').item.json.callerPhone }}",
+        "message": "=Hi {{ $('Extract & Clean Call Data').item.json.callerName }}, this is our final check-in. We're here whenever you need us for heating, cooling, or air quality services. Call us at {{ $credentials.twilioPhoneNumber }} or book online: https://yourhvac.com/book. Thank you!",
+        "options": {}
+      },
+      "id": "send-final-sms",
+      "name": "Twilio - Send Final SMS (24hr)",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [3050, 100],
+      "credentials": {
+        "twilioApi": {
+          "id": "1",
+          "name": "Twilio Account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $credentials.googleSheetId }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Missed Calls",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Status": "Final SMS Sent - 3 Attempts Complete",
+            "Last Contact": "={{ $now }}",
+            "Follow-up Count": "3",
+            "Follow-up Required": "No"
+          }
+        },
+        "options": {
+          "lookupColumn": "Call ID",
+          "lookupValue": "={{ $('Extract & Clean Call Data').item.json.callId }}"
+        }
+      },
+      "id": "update-sheets-final",
+      "name": "Google Sheets - Final Update",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [3250, 100],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "2",
+          "name": "Google Sheets Account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $credentials.googleSheetId }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Missed Calls",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Status": "Customer Replied!",
+            "Last Reply": "={{ $now }}",
+            "Reply Message": "={{ $json[0].body }}",
+            "Follow-up Required": "Yes - Manual Review"
+          }
+        },
+        "options": {
+          "lookupColumn": "Call ID",
+          "lookupValue": "={{ $('Extract & Clean Call Data').item.json.callId }}"
+        }
+      },
+      "id": "update-sheets-replied",
+      "name": "Google Sheets - Customer Replied",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [2050, 400],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "2",
+          "name": "Google Sheets Account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "fromEmail": "noreply@yourhvac.com",
+        "toEmail": "owner@yourhvac.com",
+        "subject": "=✅ Customer Replied - {{ $('Extract & Clean Call Data').item.json.callerName }}",
+        "emailType": "html",
+        "message": "=<h2>Customer Response Received!</h2>\n<p>The customer has replied to the automated SMS.</p>\n<hr>\n<p><strong>Customer:</strong> {{ $('Extract & Clean Call Data').item.json.callerName }}<br>\n<strong>Phone:</strong> {{ $('Extract & Clean Call Data').item.json.callerPhone }}<br>\n<strong>Reply Message:</strong> {{ $json[0].body }}</p>\n<hr>\n<p><strong>Action Required:</strong> Please follow up with this customer directly.</p>",
+        "options": {}
+      },
+      "id": "notify-owner-reply",
+      "name": "Email - Notify Owner (Reply)",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2,
+      "position": [2250, 400]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $credentials.googleSheetId }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Missed Calls",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Status": "Customer Replied After Follow-up!",
+            "Last Reply": "={{ $now }}",
+            "Reply Message": "={{ $json[0].body }}",
+            "Follow-up Required": "Yes - Manual Review"
+          }
+        },
+        "options": {
+          "lookupColumn": "Call ID",
+          "lookupValue": "={{ $('Extract & Clean Call Data').item.json.callId }}"
+        }
+      },
+      "id": "update-sheets-replied-24hr",
+      "name": "Google Sheets - Reply After 24hr",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [2850, 300],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "2",
+          "name": "Google Sheets Account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "fromEmail": "noreply@yourhvac.com",
+        "toEmail": "owner@yourhvac.com",
+        "subject": "=✅ Late Customer Reply - {{ $('Extract & Clean Call Data').item.json.callerName }}",
+        "emailType": "html",
+        "message": "=<h2>Customer Response Received (After 24hr)</h2>\n<p>The customer has replied after the follow-up messages.</p>\n<hr>\n<p><strong>Customer:</strong> {{ $('Extract & Clean Call Data').item.json.callerName }}<br>\n<strong>Phone:</strong> {{ $('Extract & Clean Call Data').item.json.callerPhone }}<br>\n<strong>Reply Message:</strong> {{ $json[0].body }}</p>\n<hr>\n<p><strong>Action Required:</strong> Please follow up with this customer directly.</p>",
+        "options": {}
+      },
+      "id": "notify-owner-late-reply",
+      "name": "Email - Notify Owner (Late Reply)",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2,
+      "position": [3050, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"success\": true, \"message\": \"Missed call workflow completed\", \"callId\": $('Extract & Clean Call Data').item.json.callId } }}",
+        "options": {}
+      },
+      "id": "respond-success",
+      "name": "Respond to Webhook (Success)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [3450, 200]
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "Call was not missed - no action taken",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "respond-not-missed",
+      "name": "Respond to Webhook (Not Missed)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [650, 500]
+    },
+    {
+      "parameters": {
+        "fromEmail": "alerts@yourhvac.com",
+        "toEmail": "admin@yourhvac.com, owner@yourhvac.com",
+        "subject": "=❌ ERROR: Missed Call Workflow Failed",
+        "emailType": "html",
+        "message": "=<h2 style=\"color: red;\">Workflow Error</h2>\n<p>The missed call automation workflow encountered an error.</p>\n<hr>\n<p><strong>Error Message:</strong> {{ $json.error.message }}<br>\n<strong>Node:</strong> {{ $json.error.node.name }}<br>\n<strong>Time:</strong> {{ $now.toLocaleString() }}</p>\n<hr>\n<p><strong>Call Data (if available):</strong><br>\nCaller: {{ $('Extract & Clean Call Data')?.item?.json?.callerName || 'Unknown' }}<br>\nPhone: {{ $('Extract & Clean Call Data')?.item?.json?.callerPhone || 'Unknown' }}</p>\n<hr>\n<p><em>Please check the n8n workflow and manually follow up with the customer.</em></p>",
+        "options": {}
+      },
+      "id": "error-notification",
+      "name": "Error Handler - Notify Admin",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2,
+      "position": [1650, 600]
+    }
+  ],
+  "connections": {
+    "Webhook - Incoming Call": {
+      "main": [
+        [
+          {
+            "node": "Filter: Missed Calls Only",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter: Missed Calls Only": {
+      "main": [
+        [
+          {
+            "node": "Extract & Clean Call Data",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond to Webhook (Not Missed)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract & Clean Call Data": {
+      "main": [
+        [
+          {
+            "node": "Twilio - Send Initial SMS",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Twilio - Send Initial SMS": {
+      "main": [
+        [
+          {
+            "node": "Google Sheets - Log Missed Call",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Sheets - Log Missed Call": {
+      "main": [
+        [
+          {
+            "node": "Email - Notify Owner (Initial)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email - Notify Owner (Initial)": {
+      "main": [
+        [
+          {
+            "node": "Wait 2 Hours",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait 2 Hours": {
+      "main": [
+        [
+          {
+            "node": "Twilio - Check for Replies",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Twilio - Check for Replies": {
+      "main": [
+        [
+          {
+            "node": "IF: No Reply Received",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF: No Reply Received": {
+      "main": [
+        [
+          {
+            "node": "Twilio - Send Follow-up SMS",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Google Sheets - Customer Replied",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Twilio - Send Follow-up SMS": {
+      "main": [
+        [
+          {
+            "node": "Google Sheets - Update (2hr Follow-up)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Sheets - Update (2hr Follow-up)": {
+      "main": [
+        [
+          {
+            "node": "Wait 22 More Hours",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait 22 More Hours": {
+      "main": [
+        [
+          {
+            "node": "Twilio - Check Final Replies",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Twilio - Check Final Replies": {
+      "main": [
+        [
+          {
+            "node": "IF: Still No Reply (24hr)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF: Still No Reply (24hr)": {
+      "main": [
+        [
+          {
+            "node": "Twilio - Send Final SMS (24hr)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Google Sheets - Reply After 24hr",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Twilio - Send Final SMS (24hr)": {
+      "main": [
+        [
+          {
+            "node": "Google Sheets - Final Update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Sheets - Final Update": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook (Success)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Sheets - Customer Replied": {
+      "main": [
+        [
+          {
+            "node": "Email - Notify Owner (Reply)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email - Notify Owner (Reply)": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook (Success)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Sheets - Reply After 24hr": {
+      "main": [
+        [
+          {
+            "node": "Email - Notify Owner (Late Reply)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email - Notify Owner (Late Reply)": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook (Success)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": "error-notification"
+  },
+  "staticData": null,
+  "tags": [],
+  "triggerCount": 1,
+  "updatedAt": "2025-12-31T10:19:30.000Z",
+  "versionId": "1",
+  "active": false
+}
